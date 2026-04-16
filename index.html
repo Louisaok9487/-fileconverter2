@@ -1,0 +1,406 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Unified PDF Workspace</title>
+    
+    <script src="https://unpkg.com/react@18/umd/react.development.js" crossorigin></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js" crossorigin></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- Libraries -->
+    <script src="https://unpkg.com/pdf-lib@1.17.1/dist/pdf-lib.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.6.0/mammoth.browser.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/FileSaver.js/2.0.5/FileSaver.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap');
+        body { font-family: 'Plus Jakarta Sans', sans-serif; background-color: #f8fafc; overflow-x: hidden; }
+        
+        .page-card { transition: transform 0.2s, box-shadow 0.2s; }
+        .page-card:active { cursor: grabbing; transform: scale(1.02); z-index: 50; }
+        
+        .docx-render-container {
+            width: 794px; /* A4 width at 96 DPI approx */
+            padding: 60px;
+            background: white;
+            color: black;
+            line-height: 1.6;
+            font-size: 14pt;
+        }
+
+        .docx-render-container img {
+            max-width: 100%;
+            height: auto;
+        }
+
+        ::-webkit-scrollbar { width: 8px; }
+        ::-webkit-scrollbar-track { background: #f1f1f1; }
+        ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
+        ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useRef } = React;
+        const { PDFDocument, rgb, degrees } = PDFLib;
+
+        pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+        const A4_W = 595.28;
+        const A4_H = 841.89;
+
+        const Icon = ({ name, size = 20, className = "" }) => {
+            const icons = {
+                upload: <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/></svg>,
+                rotate: <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>,
+                trash: <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>,
+                download: <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>,
+                plus: <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><path d="M12 5v14M5 12h14"/></svg>,
+                loader: <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={`animate-spin ${className}`}><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>,
+                grip: <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><circle cx="9" cy="5" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="9" cy="19" r="1"/><circle cx="15" cy="5" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="15" cy="19" r="1"/></svg>,
+                alert: <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+            };
+            return icons[name] || null;
+        };
+
+        const App = () => {
+            const [pages, setPages] = useState([]);
+            const [isProcessing, setIsProcessing] = useState(false);
+            const [errorMessage, setErrorMessage] = useState(null);
+            const [draggedIndex, setDraggedIndex] = useState(null);
+            const [dragOverIndex, setDragOverIndex] = useState(null);
+            const [isDraggingOverTarget, setIsDraggingOverTarget] = useState(false);
+
+            const processFiles = async (files) => {
+                setIsProcessing(true);
+                setErrorMessage(null);
+                const newPages = [];
+
+                for (const file of files) {
+                    try {
+                        const fileExt = file.name.split('.').pop().toLowerCase();
+
+                        if (file.type === 'application/pdf' || fileExt === 'pdf') {
+                            const buffer = await file.arrayBuffer();
+                            const pdfData = new Uint8Array(buffer);
+                            const pdf = await pdfjsLib.getDocument({ data: pdfData.slice(0) }).promise;
+                            
+                            for (let i = 1; i <= pdf.numPages; i++) {
+                                const page = await pdf.getPage(i);
+                                const viewport = page.getViewport({ scale: 1.5 });
+                                const canvas = document.createElement('canvas');
+                                const context = canvas.getContext('2d');
+                                
+                                canvas.width = viewport.width;
+                                canvas.height = viewport.height;
+                                
+                                await page.render({ canvasContext: context, viewport }).promise;
+                                
+                                newPages.push({
+                                    id: crypto.randomUUID(),
+                                    type: 'pdf',
+                                    sourceBuffer: pdfData.slice(0), // Store a fresh slice
+                                    originalIndex: i - 1,
+                                    thumbnail: canvas.toDataURL('image/jpeg', 0.6),
+                                    rotation: 0,
+                                    fileName: file.name,
+                                    pageLabel: `Page ${i}`
+                                });
+                            }
+                        } 
+                        else if (file.type.startsWith('image/')) {
+                            const dataUrl = await new Promise(r => {
+                                const fr = new FileReader();
+                                fr.onload = () => r(fr.result);
+                                fr.readAsDataURL(file);
+                            });
+                            newPages.push({
+                                id: crypto.randomUUID(),
+                                type: 'image',
+                                dataUrl,
+                                thumbnail: dataUrl,
+                                rotation: 0,
+                                fileName: file.name
+                            });
+                        }
+                        else if (fileExt === 'docx' || fileExt === 'doc') {
+                            const buffer = await file.arrayBuffer();
+                            const { value: html } = await mammoth.convertToHtml({ arrayBuffer: buffer });
+                            
+                            const tempDiv = document.createElement('div');
+                            tempDiv.className = 'docx-render-container';
+                            tempDiv.style.position = 'fixed';
+                            tempDiv.style.top = '0';
+                            tempDiv.style.left = '-2000px';
+                            tempDiv.innerHTML = html;
+                            document.body.appendChild(tempDiv);
+                            
+                            const fullCanvas = await html2canvas(tempDiv, { scale: 2 });
+                            document.body.removeChild(tempDiv);
+
+                            const pWidth = fullCanvas.width;
+                            const pHeight = (pWidth / A4_W) * A4_H;
+                            const totalPages = Math.ceil(fullCanvas.height / pHeight);
+
+                            for (let j = 0; j < totalPages; j++) {
+                                const pageCanvas = document.createElement('canvas');
+                                pageCanvas.width = pWidth;
+                                pageCanvas.height = pHeight;
+                                const ctx = pageCanvas.getContext('2d');
+                                ctx.fillStyle = 'white';
+                                ctx.fillRect(0, 0, pWidth, pHeight);
+                                
+                                ctx.drawImage(
+                                    fullCanvas,
+                                    0, j * pHeight, pWidth, pHeight,
+                                    0, 0, pWidth, pHeight
+                                );
+
+                                const pageDataUrl = pageCanvas.toDataURL('image/jpeg', 0.8);
+                                newPages.push({
+                                    id: crypto.randomUUID(),
+                                    type: 'image',
+                                    dataUrl: pageDataUrl,
+                                    thumbnail: pageDataUrl,
+                                    rotation: 0,
+                                    fileName: file.name,
+                                    pageLabel: `Page ${j + 1}`
+                                });
+                            }
+                        }
+                    } catch (err) {
+                        console.error("Processing failed for", file.name, err);
+                        setErrorMessage(`Could not process "${file.name}". Ensure it is a valid file.`);
+                    }
+                }
+                setPages(prev => [...prev, ...newPages]);
+                setIsProcessing(false);
+            };
+
+            const rotatePage = (idx) => {
+                const updated = [...pages];
+                updated[idx].rotation = (updated[idx].rotation + 90) % 360;
+                setPages(updated);
+            };
+
+            const deletePage = (idx) => {
+                setPages(pages.filter((_, i) => i !== idx));
+            };
+
+            const generateMergedPdf = async () => {
+                if (pages.length === 0) return;
+                setIsProcessing(true);
+                setErrorMessage(null);
+                
+                try {
+                    const finalDoc = await PDFDocument.create();
+                    
+                    for (const page of pages) {
+                        if (page.type === 'pdf') {
+                            // Ensure we use a fresh slice of the original data to prevent "No Header" errors
+                            const sourceDoc = await PDFDocument.load(page.sourceBuffer.slice(0));
+                            const [copied] = await finalDoc.copyPages(sourceDoc, [page.originalIndex]);
+                            
+                            if (page.rotation !== 0) {
+                                const currentRot = copied.getRotation().angle;
+                                copied.setRotation(degrees(currentRot + page.rotation));
+                            }
+                            finalDoc.addPage(copied);
+                        } else {
+                            const isPng = page.dataUrl.includes('image/png');
+                            const img = isPng ? await finalDoc.embedPng(page.dataUrl) : await finalDoc.embedJpg(page.dataUrl);
+                            
+                            const newPage = finalDoc.addPage([A4_W, A4_H]);
+                            const dims = img.scaleToFit(A4_W - 40, A4_H - 40);
+                            
+                            const xPos = (A4_W - dims.width) / 2;
+                            const yPos = (A4_H - dims.height) / 2;
+
+                            newPage.drawImage(img, {
+                                x: xPos,
+                                y: yPos,
+                                width: dims.width,
+                                height: dims.height,
+                                rotate: degrees(page.rotation)
+                            });
+                        }
+                    }
+
+                    const bytes = await finalDoc.save();
+                    const blob = new Blob([bytes], { type: 'application/pdf' });
+                    saveAs(blob, `merged_document_${new Date().toISOString().slice(0, 10)}.pdf`);
+                    
+                } catch (err) {
+                    console.error("PDF Export failed:", err);
+                    setErrorMessage("Export failed: " + err.message);
+                } finally {
+                    setIsProcessing(false);
+                }
+            };
+
+            // Drag and Drop Logic
+            const onDragStart = (idx) => setDraggedIndex(idx);
+            const onDragOver = (e, idx) => { e.preventDefault(); setDragOverIndex(idx); };
+            const onDropReorder = (e, targetIdx) => {
+                e.preventDefault();
+                if (draggedIndex === null || draggedIndex === targetIdx) return;
+                const updated = [...pages];
+                const [movedItem] = updated.splice(draggedIndex, 1);
+                updated.splice(targetIdx, 0, movedItem);
+                setPages(updated);
+                setDraggedIndex(null);
+                setDragOverIndex(null);
+            };
+
+            return (
+                <div className="max-w-7xl mx-auto p-4 md:p-8 min-h-screen flex flex-col">
+                    <header className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-8">
+                        <div>
+                            <h1 className="text-3xl font-bold text-slate-900 tracking-tight">Unified PDF Workspace</h1>
+                            <p className="text-slate-500 mt-1">Combine multiple formats into a single PDF locally.</p>
+                        </div>
+                        
+                        <div className="flex gap-3 w-full md:w-auto">
+                            <label className="flex-1 md:flex-none cursor-pointer flex items-center justify-center gap-2 bg-white border border-slate-200 px-5 py-2.5 rounded-xl font-semibold text-slate-700 hover:bg-slate-50 transition shadow-sm">
+                                <Icon name="plus" />
+                                Add Files
+                                <input type="file" multiple className="hidden" onChange={(e) => processFiles(Array.from(e.target.files))} />
+                            </label>
+                            
+                            <button 
+                                onClick={generateMergedPdf}
+                                disabled={pages.length === 0 || isProcessing}
+                                className="flex-1 md:flex-none flex items-center justify-center gap-2 bg-blue-600 px-8 py-2.5 rounded-xl font-bold text-white hover:bg-blue-700 disabled:opacity-50 transition shadow-lg shadow-blue-200"
+                            >
+                                {isProcessing ? <Icon name="loader" /> : <Icon name="download" />}
+                                Export PDF
+                            </button>
+                        </div>
+                    </header>
+
+                    {errorMessage && (
+                        <div className="mb-6 flex items-center gap-3 bg-red-50 border border-red-100 text-red-600 px-5 py-3 rounded-xl">
+                            <Icon name="alert" size={18} />
+                            <span className="text-sm font-medium">{errorMessage}</span>
+                            <button onClick={() => setErrorMessage(null)} className="ml-auto">
+                                <Icon name="plus" className="rotate-45" size={18} />
+                            </button>
+                        </div>
+                    )}
+
+                    <div 
+                        className={`flex-1 rounded-3xl border-2 border-dashed transition-all relative flex flex-col ${
+                            isDraggingOverTarget ? 'border-blue-500 bg-blue-50/50 scale-[0.99]' : 'border-slate-200 bg-white shadow-sm'
+                        } ${pages.length === 0 ? 'justify-center items-center py-40' : 'p-8'}`}
+                        onDragOver={(e) => { e.preventDefault(); setIsDraggingOverTarget(true); }}
+                        onDragLeave={() => setIsDraggingOverTarget(false)}
+                        onDrop={(e) => { e.preventDefault(); setIsDraggingOverTarget(false); processFiles(Array.from(e.dataTransfer.files)); }}
+                    >
+                        {pages.length === 0 ? (
+                            <div className="text-center pointer-events-none max-w-sm">
+                                <div className="bg-blue-50 w-24 h-24 rounded-3xl flex items-center justify-center mx-auto mb-6 text-blue-500">
+                                    <Icon name="upload" size={40} />
+                                </div>
+                                <h3 className="text-xl font-bold text-slate-800">Drag & Drop Files Here</h3>
+                                <p className="text-slate-500 mt-2">Combine PDFs, Images, and Word docs safely in your browser.</p>
+                            </div>
+                        ) : (
+                            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7 gap-8">
+                                {pages.map((page, idx) => (
+                                    <div 
+                                        key={page.id}
+                                        draggable
+                                        onDragStart={() => onDragStart(idx)}
+                                        onDragOver={(e) => onDragOver(e, idx)}
+                                        onDrop={(e) => onDropReorder(e, idx)}
+                                        className={`page-card relative group flex flex-col bg-white rounded-2xl border p-2 shadow-sm cursor-grab active:cursor-grabbing ${
+                                            dragOverIndex === idx ? 'ring-4 ring-blue-400 ring-opacity-50 scale-105' : 'border-slate-100 hover:shadow-md'
+                                        }`}
+                                    >
+                                        <div className="absolute -top-3 -left-3 z-10 bg-slate-900 text-white text-[10px] font-bold h-6 w-6 flex items-center justify-center rounded-full shadow-lg border-2 border-white">
+                                            {idx + 1}
+                                        </div>
+                                        
+                                        <div className="absolute top-2 right-2 flex flex-col gap-2 opacity-0 group-hover:opacity-100 transition-all z-20">
+                                            <button 
+                                                onClick={(e) => { e.stopPropagation(); rotatePage(idx); }}
+                                                className="bg-white/95 hover:bg-white text-slate-700 p-2 rounded-xl shadow-lg border border-slate-100 transition transform hover:scale-110"
+                                            >
+                                                <Icon name="rotate" size={16} />
+                                            </button>
+                                            <button 
+                                                onClick={(e) => { e.stopPropagation(); deletePage(idx); }}
+                                                className="bg-red-500 hover:bg-red-600 text-white p-2 rounded-xl shadow-lg transition transform hover:scale-110"
+                                            >
+                                                <Icon name="trash" size={16} />
+                                            </button>
+                                        </div>
+
+                                        <div className="aspect-[3/4] rounded-xl bg-slate-50 overflow-hidden flex items-center justify-center mb-3 pointer-events-none border border-slate-50">
+                                            <img 
+                                                src={page.thumbnail} 
+                                                className="max-w-full max-h-full object-contain"
+                                                style={{ transform: `rotate(${page.rotation}deg)` }}
+                                                loading="lazy"
+                                            />
+                                        </div>
+                                        
+                                        <div className="px-1 min-w-0">
+                                            <div className="flex items-center gap-1.5 mb-1 text-slate-700">
+                                                <Icon name="grip" size={10} className="text-slate-300 flex-shrink-0" />
+                                                <span className="text-[11px] font-bold truncate">{page.fileName}</span>
+                                            </div>
+                                            {page.pageLabel && (
+                                                <div className="text-[10px] text-slate-400 font-medium px-4">{page.pageLabel}</div>
+                                            )}
+                                        </div>
+                                    </div>
+                                ))}
+                                
+                                <label className="flex flex-col items-center justify-center aspect-[3/4] border-2 border-dashed border-slate-200 rounded-2xl hover:bg-slate-50 hover:border-slate-300 transition cursor-pointer text-slate-400 group">
+                                    <div className="bg-slate-100 p-3 rounded-full group-hover:scale-110 transition">
+                                        <Icon name="plus" size={24} />
+                                    </div>
+                                    <span className="text-xs font-bold mt-3">Add More</span>
+                                    <input type="file" multiple className="hidden" onChange={(e) => processFiles(Array.from(e.target.files))} />
+                                </label>
+                            </div>
+                        )}
+                        
+                        {isProcessing && (
+                            <div className="absolute inset-0 bg-white/80 backdrop-blur-md z-50 rounded-3xl flex flex-col items-center justify-center">
+                                <div className="bg-blue-600 p-4 rounded-3xl shadow-xl shadow-blue-200 mb-6">
+                                    <Icon name="loader" size={40} className="text-white" />
+                                </div>
+                                <h2 className="text-2xl font-bold text-slate-900 mb-2">Processing Workspace</h2>
+                                <p className="text-slate-500 font-medium">Please wait while we prepare your PDF...</p>
+                            </div>
+                        )}
+                    </div>
+
+                    <footer className="mt-12 py-6 border-t border-slate-100 flex flex-col md:flex-row justify-between items-center gap-4 text-slate-400 text-xs font-medium">
+                        <div className="flex items-center gap-4">
+                            <span>Local Browser Processing Only</span>
+                            <span className="h-1 w-1 bg-slate-200 rounded-full"></span>
+                            <span>Privacy Protected</span>
+                        </div>
+                        <div className="flex gap-6 text-slate-300">
+                            PDF • DOCX • JPG • PNG
+                        </div>
+                    </footer>
+                </div>
+            );
+        };
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
